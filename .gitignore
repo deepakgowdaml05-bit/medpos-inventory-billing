@@ -1,0 +1,20 @@
+# Dependencies & build output
+node_modules/
+dist/
+.vite/
+*.tsbuildinfo
+
+# Office temporary lock files
+~$*
+
+# Local environment & logs
+.env
+.env.*
+*.log
+npm-debug.log*
+
+# Editor & OS files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
