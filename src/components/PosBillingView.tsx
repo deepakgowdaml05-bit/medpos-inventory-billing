@@ -111,8 +111,10 @@ export function PosBillingView({ onShowReceipt }: PosBillingViewProps) {
     return inventory
       .filter((item) => {
         const nameMatch = item.product_name?.toLowerCase().includes(q);
+        const saltMatch = item.genericSalt.toLowerCase().includes(q);
+        const catMatch = item.category.toLowerCase().includes(q);
         const codeMatch = item.code.toLowerCase().includes(q) || item.normalizedCode.includes(q);
-        return Boolean(nameMatch || codeMatch);
+        return Boolean(nameMatch || saltMatch || catMatch || codeMatch);
       })
       .slice(0, 7);
   }, [inventory, scanInput]);
@@ -245,16 +247,22 @@ export function PosBillingView({ onShowReceipt }: PosBillingViewProps) {
                         }`}
                       >
                         <div className="min-w-0">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-1.5">
                             <span className="truncate font-semibold text-slate-900">
                               {item.product_name ?? 'Unmatched Barcode'}
                             </span>
+                            {item.category && (
+                              <span className="rounded bg-teal-50 px-1.5 py-0.5 text-[11px] font-semibold text-teal-800">
+                                {item.category}
+                              </span>
+                            )}
                             <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[11px] text-slate-600">
                               {item.type}
                             </span>
                           </div>
                           <div className="truncate font-mono text-xs text-slate-500">
                             {item.code}
+                            {item.genericSalt ? ` · ${item.genericSalt}` : ''}
                             {item.batchNumber ? ` · Batch: ${item.batchNumber}` : ''}
                           </div>
                         </div>

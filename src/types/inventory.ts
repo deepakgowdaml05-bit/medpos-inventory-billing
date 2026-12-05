@@ -1,5 +1,19 @@
 export type DatasetStatus = 'matched' | 'unmatched';
 
+export const PRODUCT_CATEGORIES = [
+  'Tablet',
+  'Capsule',
+  'Syrup',
+  'Liquid',
+  'Powder',
+  'Ointment / Cream',
+  'Drops',
+  'Injection',
+  'OTC / Wellness',
+] as const;
+
+export type ProductCategory = (typeof PRODUCT_CATEGORIES)[number];
+
 export interface DatasetRecord {
   id: number;
   source_row: number | null;
@@ -12,6 +26,8 @@ export interface DatasetRecord {
 
 export interface InventoryItem extends DatasetRecord {
   normalizedCode: string;
+  category: ProductCategory | '';
+  genericSalt: string;
   batchNumber: string;
   expiryDate: string; // YYYY-MM-DD or ''
   mrp: number;

@@ -7,6 +7,7 @@ import type {
   InventoryItem,
   ParsedBarcode,
   PaymentMethod,
+  ProductCategory,
   SaleTransaction,
 } from '../types/inventory';
 import { findInventoryMatch, normalizeGtin } from '../utils/barcode';
@@ -33,6 +34,8 @@ export interface QuickAddPayload {
   type: string;
   gs1_prefix: string | null;
   product_name: string;
+  category: ProductCategory | '';
+  genericSalt: string;
   batchNumber: string;
   expiryDate: string;
   mrp: number;
@@ -49,6 +52,8 @@ export interface StockInwardPayload {
   type: string;
   gs1_prefix: string | null;
   product_name: string;
+  category: ProductCategory | '';
+  genericSalt: string;
   receivedQty: number;
   batchNumber: string;
   expiryDate: string;
@@ -87,7 +92,16 @@ interface ShopContextValue {
     updates: Partial<
       Pick<
         InventoryItem,
-        'product_name' | 'batchNumber' | 'expiryDate' | 'mrp' | 'costPrice' | 'discountPercent' | 'stock' | 'minStockThreshold'
+        | 'product_name'
+        | 'category'
+        | 'genericSalt'
+        | 'batchNumber'
+        | 'expiryDate'
+        | 'mrp'
+        | 'costPrice'
+        | 'discountPercent'
+        | 'stock'
+        | 'minStockThreshold'
       >
     >,
     reasonNote: string
@@ -127,13 +141,23 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     let active = true;
     loadPersistedState().then((saved) => {
       if (!active) return;
+      const seed = createInitialSeedState();
       if (saved && Array.isArray(saved.inventory) && saved.inventory.length > 0) {
-        setInventory(saved.inventory);
+        const seedByNorm = new Map(seed.inventory.map((it) => [it.normalizedCode, it]));
+        const migrated = saved.inventory.map((item) => {
+          const fallback = seedByNorm.get(item.normalizedCode);
+          return {
+            ...item,
+            category: item.category !== undefined ? item.category : (fallback?.category ?? ''),
+            genericSalt:
+              item.genericSalt !== undefined ? item.genericSalt : (fallback?.genericSalt ?? ''),
+          };
+        });
+        setInventory(migrated);
         setAuditLogs(saved.auditLogs ?? []);
         setSalesHistory(saved.salesHistory ?? []);
         setSoundEnabled(saved.soundEnabled ?? true);
       } else {
-        const seed = createInitialSeedState();
         setInventory(seed.inventory);
         setAuditLogs(seed.auditLogs);
         setSalesHistory([]);
@@ -289,65 +313,23 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
     (payload: QuickAddPayload) => {
       const nowIso = new Date().toISOString();
       const normCode = normalizeGtin(payload.code);
-      let savedItem: InventoryItem | null = null;
-      let logEntry: AuditLogEntry | null = null;
+      const existingIdx =
+        payload.existingItemId !== undefined
+          ? inventory.findIndex((it) => it.id === payload.existingItemId)
+          : inventory.findIndex((it) => it.normalizedCode === normCode || it.code === payload.code);
 
-      setInventory((prev) => {
-        const existingIdx =
-          payload.existingItemId !== undefined
-            ? prev.findIndex((it) => it.id === payload.existingItemId)
-            : prev.findIndex((it) => it.normalizedCode === normCode || it.code === payload.code);
+      let savedItem: InventoryItem;
+      let logEntry: AuditLogEntry;
+      let nextInventory: InventoryItem[];
 
-        if (existingIdx >= 0) {
-          const old = prev[existingIdx];
-          const updated: InventoryItem = {
-            ...old,
-            product_name: payload.product_name.trim(),
-            status: 'matched',
-            batchNumber: payload.batchNumber.trim(),
-            expiryDate: payload.expiryDate,
-            mrp: payload.mrp,
-            costPrice: payload.costPrice,
-            discountPercent: payload.discountPercent,
-            stock: payload.stock,
-            minStockThreshold: payload.minStockThreshold,
-            updatedAt: nowIso,
-          };
-          savedItem = updated;
-          logEntry = {
-            id: `audit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            timestamp: nowIso,
-            action: old.status === 'unmatched' || !old.product_name ? 'REGISTERED' : 'INWARD',
-            itemId: updated.id,
-            code: updated.code,
-            productName: updated.product_name ?? updated.code,
-            deltaQty: updated.stock - old.stock,
-            previousStock: old.stock,
-            newStock: updated.stock,
-            batchNumber: updated.batchNumber,
-            expiryDate: updated.expiryDate,
-            mrp: updated.mrp,
-            costPrice: updated.costPrice,
-            note:
-              old.status === 'unmatched'
-                ? 'Inline registration from scanned barcode'
-                : 'Quick restock & pricing saved',
-          };
-          const next = [...prev];
-          next[existingIdx] = updated;
-          return next;
-        }
-
-        const nextId = prev.reduce((max, it) => Math.max(max, it.id), 0) + 1;
-        const created: InventoryItem = {
-          id: nextId,
-          source_row: null,
-          code: payload.code.trim(),
-          normalizedCode: normCode,
-          type: payload.type,
-          gs1_prefix: payload.gs1_prefix,
+      if (existingIdx >= 0) {
+        const old = inventory[existingIdx];
+        savedItem = {
+          ...old,
           product_name: payload.product_name.trim(),
           status: 'matched',
+          category: payload.category,
+          genericSalt: payload.genericSalt.trim(),
           batchNumber: payload.batchNumber.trim(),
           expiryDate: payload.expiryDate,
           mrp: payload.mrp,
@@ -357,33 +339,73 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           minStockThreshold: payload.minStockThreshold,
           updatedAt: nowIso,
         };
-        savedItem = created;
+        logEntry = {
+          id: `audit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: nowIso,
+          action: old.status === 'unmatched' || !old.product_name ? 'REGISTERED' : 'INWARD',
+          itemId: savedItem.id,
+          code: savedItem.code,
+          productName: savedItem.product_name ?? savedItem.code,
+          deltaQty: savedItem.stock - old.stock,
+          previousStock: old.stock,
+          newStock: savedItem.stock,
+          batchNumber: savedItem.batchNumber,
+          expiryDate: savedItem.expiryDate,
+          mrp: savedItem.mrp,
+          costPrice: savedItem.costPrice,
+          note:
+            old.status === 'unmatched'
+              ? 'Inline registration from scanned barcode'
+              : 'Quick restock & pricing saved',
+        };
+        nextInventory = [...inventory];
+        nextInventory[existingIdx] = savedItem;
+      } else {
+        const nextId = inventory.reduce((max, it) => Math.max(max, it.id), 0) + 1;
+        savedItem = {
+          id: nextId,
+          source_row: null,
+          code: payload.code.trim(),
+          normalizedCode: normCode,
+          type: payload.type,
+          gs1_prefix: payload.gs1_prefix,
+          product_name: payload.product_name.trim(),
+          status: 'matched',
+          category: payload.category,
+          genericSalt: payload.genericSalt.trim(),
+          batchNumber: payload.batchNumber.trim(),
+          expiryDate: payload.expiryDate,
+          mrp: payload.mrp,
+          costPrice: payload.costPrice,
+          discountPercent: payload.discountPercent,
+          stock: payload.stock,
+          minStockThreshold: payload.minStockThreshold,
+          updatedAt: nowIso,
+        };
         logEntry = {
           id: `audit-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           timestamp: nowIso,
           action: 'REGISTERED',
-          itemId: created.id,
-          code: created.code,
-          productName: created.product_name ?? created.code,
-          deltaQty: created.stock,
+          itemId: savedItem.id,
+          code: savedItem.code,
+          productName: savedItem.product_name ?? savedItem.code,
+          deltaQty: savedItem.stock,
           previousStock: 0,
-          newStock: created.stock,
-          batchNumber: created.batchNumber,
-          expiryDate: created.expiryDate,
-          mrp: created.mrp,
-          costPrice: created.costPrice,
+          newStock: savedItem.stock,
+          batchNumber: savedItem.batchNumber,
+          expiryDate: savedItem.expiryDate,
+          mrp: savedItem.mrp,
+          costPrice: savedItem.costPrice,
           note: 'New barcode registered at counter',
         };
-        return [created, ...prev];
-      });
-
-      if (logEntry) {
-        setAuditLogs((prev) => [logEntry!, ...prev]);
+        nextInventory = [savedItem, ...inventory];
       }
 
+      setInventory(nextInventory);
+      setAuditLogs((prev) => [logEntry, ...prev]);
       setPendingQuickAdd(null);
 
-      if (payload.addToCartAfter && savedItem && (savedItem as InventoryItem).stock > 0) {
+      if (payload.addToCartAfter && savedItem.stock > 0) {
         addItemToCart(savedItem);
       } else {
         playScanBeep(soundEnabled);
@@ -391,7 +413,7 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       }
       focusScanner();
     },
-    [addItemToCart, focusScanner, showToast, soundEnabled]
+    [addItemToCart, focusScanner, inventory, showToast, soundEnabled]
   );
 
   const updateCartQty = useCallback(
@@ -456,36 +478,34 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       const itemCount = cart.reduce((s, c) => s + c.quantity, 0);
 
       const newLogs: AuditLogEntry[] = [];
+      const nextInventory = inventory.map((inv) => {
+        const sold = cart.find((c) => c.itemId === inv.id);
+        if (!sold) return inv;
+        const newStock = Math.max(0, inv.stock - sold.quantity);
+        newLogs.push({
+          id: `sale-${Date.now()}-${inv.id}-${Math.random().toString(36).slice(2, 5)}`,
+          timestamp: nowIso,
+          action: 'SALE',
+          itemId: inv.id,
+          code: inv.code,
+          productName: inv.product_name ?? sold.productName,
+          deltaQty: -sold.quantity,
+          previousStock: inv.stock,
+          newStock,
+          batchNumber: sold.batchNumber,
+          expiryDate: sold.expiryDate,
+          mrp: sold.netUnitPrice,
+          costPrice: inv.costPrice,
+          note: `Sold on ${billNumber} (${paymentMethod})`,
+        });
+        return {
+          ...inv,
+          stock: newStock,
+          updatedAt: nowIso,
+        };
+      });
 
-      setInventory((prev) =>
-        prev.map((inv) => {
-          const sold = cart.find((c) => c.itemId === inv.id);
-          if (!sold) return inv;
-          const newStock = Math.max(0, inv.stock - sold.quantity);
-          newLogs.push({
-            id: `sale-${Date.now()}-${inv.id}-${Math.random().toString(36).slice(2, 5)}`,
-            timestamp: nowIso,
-            action: 'SALE',
-            itemId: inv.id,
-            code: inv.code,
-            productName: inv.product_name ?? sold.productName,
-            deltaQty: -sold.quantity,
-            previousStock: inv.stock,
-            newStock,
-            batchNumber: sold.batchNumber,
-            expiryDate: sold.expiryDate,
-            mrp: sold.netUnitPrice,
-            costPrice: inv.costPrice,
-            note: `Sold on ${billNumber} (${paymentMethod})`,
-          });
-          return {
-            ...inv,
-            stock: newStock,
-            updatedAt: nowIso,
-          };
-        })
-      );
-
+      setInventory(nextInventory);
       if (newLogs.length > 0) {
         setAuditLogs((prev) => [...newLogs, ...prev]);
       }
@@ -510,58 +530,58 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       showToast('success', `Bill ${billNumber} completed! Stock deducted.`);
       return transaction;
     },
-    [cart, salesHistory.length, showToast, soundEnabled]
+    [cart, inventory, salesHistory.length, showToast, soundEnabled]
   );
 
   const recordStockInward = useCallback(
     (payload: StockInwardPayload) => {
       const nowIso = new Date().toISOString();
       const normCode = normalizeGtin(payload.code);
-      let logEntry: AuditLogEntry | null = null;
+      const idx =
+        payload.existingItemId !== undefined
+          ? inventory.findIndex((it) => it.id === payload.existingItemId)
+          : inventory.findIndex((it) => it.normalizedCode === normCode || it.code === payload.code);
 
-      setInventory((prev) => {
-        const idx =
-          payload.existingItemId !== undefined
-            ? prev.findIndex((it) => it.id === payload.existingItemId)
-            : prev.findIndex((it) => it.normalizedCode === normCode || it.code === payload.code);
+      let logEntry: AuditLogEntry;
+      let nextInventory: InventoryItem[];
 
-        if (idx >= 0) {
-          const old = prev[idx];
-          const newStock = old.stock + payload.receivedQty;
-          const updated: InventoryItem = {
-            ...old,
-            product_name: payload.product_name.trim() || old.product_name,
-            status: 'matched',
-            batchNumber: payload.batchNumber.trim() || old.batchNumber,
-            expiryDate: payload.expiryDate || old.expiryDate,
-            mrp: payload.mrp,
-            costPrice: payload.costPrice,
-            discountPercent: payload.discountPercent,
-            stock: newStock,
-            updatedAt: nowIso,
-          };
-          logEntry = {
-            id: `inward-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            timestamp: nowIso,
-            action: 'INWARD',
-            itemId: updated.id,
-            code: updated.code,
-            productName: updated.product_name ?? updated.code,
-            deltaQty: payload.receivedQty,
-            previousStock: old.stock,
-            newStock,
-            batchNumber: updated.batchNumber,
-            expiryDate: updated.expiryDate,
-            mrp: updated.mrp,
-            costPrice: updated.costPrice,
-            note: payload.supplierNote.trim() || 'Supplier restock inward',
-          };
-          const next = [...prev];
-          next[idx] = updated;
-          return next;
-        }
-
-        const nextId = prev.reduce((max, it) => Math.max(max, it.id), 0) + 1;
+      if (idx >= 0) {
+        const old = inventory[idx];
+        const newStock = old.stock + payload.receivedQty;
+        const updated: InventoryItem = {
+          ...old,
+          product_name: payload.product_name.trim() || old.product_name,
+          status: 'matched',
+          category: payload.category || old.category,
+          genericSalt: payload.genericSalt.trim() || old.genericSalt,
+          batchNumber: payload.batchNumber.trim() || old.batchNumber,
+          expiryDate: payload.expiryDate || old.expiryDate,
+          mrp: payload.mrp,
+          costPrice: payload.costPrice,
+          discountPercent: payload.discountPercent,
+          stock: newStock,
+          updatedAt: nowIso,
+        };
+        logEntry = {
+          id: `inward-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: nowIso,
+          action: 'INWARD',
+          itemId: updated.id,
+          code: updated.code,
+          productName: updated.product_name ?? updated.code,
+          deltaQty: payload.receivedQty,
+          previousStock: old.stock,
+          newStock,
+          batchNumber: updated.batchNumber,
+          expiryDate: updated.expiryDate,
+          mrp: updated.mrp,
+          costPrice: updated.costPrice,
+          note: payload.supplierNote.trim() || 'Supplier restock inward',
+        };
+        nextInventory = [...inventory];
+        nextInventory[idx] = updated;
+      } else {
+        const nextId = inventory.reduce((max, it) => Math.max(max, it.id), 0) + 1;
         const created: InventoryItem = {
           id: nextId,
           source_row: null,
@@ -571,6 +591,8 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           gs1_prefix: payload.gs1_prefix,
           product_name: payload.product_name.trim(),
           status: 'matched',
+          category: payload.category,
+          genericSalt: payload.genericSalt.trim(),
           batchNumber: payload.batchNumber.trim(),
           expiryDate: payload.expiryDate,
           mrp: payload.mrp,
@@ -596,17 +618,15 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
           costPrice: created.costPrice,
           note: payload.supplierNote.trim() || 'New SKU inward entry',
         };
-        return [created, ...prev];
-      });
-
-      if (logEntry) {
-        setAuditLogs((prev) => [logEntry!, ...prev]);
+        nextInventory = [created, ...inventory];
       }
 
+      setInventory(nextInventory);
+      setAuditLogs((prev) => [logEntry, ...prev]);
       playScanBeep(soundEnabled);
       showToast('success', `Inward +${payload.receivedQty} units logged for ${payload.product_name}`);
     },
-    [showToast, soundEnabled]
+    [inventory, showToast, soundEnabled]
   );
 
   const adjustInventoryItem = useCallback(
@@ -615,7 +635,16 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       updates: Partial<
         Pick<
           InventoryItem,
-          'product_name' | 'batchNumber' | 'expiryDate' | 'mrp' | 'costPrice' | 'discountPercent' | 'stock' | 'minStockThreshold'
+          | 'product_name'
+          | 'category'
+          | 'genericSalt'
+          | 'batchNumber'
+          | 'expiryDate'
+          | 'mrp'
+          | 'costPrice'
+          | 'discountPercent'
+          | 'stock'
+          | 'minStockThreshold'
         >
       >,
       reasonNote: string
@@ -623,46 +652,45 @@ export function ShopProvider({ children }: { children: React.ReactNode }) {
       const nowIso = new Date().toISOString();
       let logEntry: AuditLogEntry | null = null;
 
-      setInventory((prev) =>
-        prev.map((item) => {
-          if (item.id !== itemId) return item;
-          const nextStock = updates.stock !== undefined ? Math.max(0, updates.stock) : item.stock;
-          const nextName =
-            updates.product_name !== undefined ? updates.product_name?.trim() || null : item.product_name;
-          const updated: InventoryItem = {
-            ...item,
-            ...updates,
-            product_name: nextName,
-            status: nextName ? 'matched' : item.status,
-            stock: nextStock,
-            updatedAt: nowIso,
-          };
-          logEntry = {
-            id: `adj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            timestamp: nowIso,
-            action: 'ADJUSTMENT',
-            itemId: updated.id,
-            code: updated.code,
-            productName: updated.product_name ?? updated.code,
-            deltaQty: updated.stock - item.stock,
-            previousStock: item.stock,
-            newStock: updated.stock,
-            batchNumber: updated.batchNumber,
-            expiryDate: updated.expiryDate,
-            mrp: updated.mrp,
-            costPrice: updated.costPrice,
-            note: reasonNote.trim() || 'Manual inventory adjustment',
-          };
-          return updated;
-        })
-      );
+      const nextInventory = inventory.map((item) => {
+        if (item.id !== itemId) return item;
+        const nextStock = updates.stock !== undefined ? Math.max(0, updates.stock) : item.stock;
+        const nextName =
+          updates.product_name !== undefined ? updates.product_name?.trim() || null : item.product_name;
+        const updated: InventoryItem = {
+          ...item,
+          ...updates,
+          product_name: nextName,
+          status: nextName ? 'matched' : item.status,
+          stock: nextStock,
+          updatedAt: nowIso,
+        };
+        logEntry = {
+          id: `adj-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+          timestamp: nowIso,
+          action: 'ADJUSTMENT',
+          itemId: updated.id,
+          code: updated.code,
+          productName: updated.product_name ?? updated.code,
+          deltaQty: updated.stock - item.stock,
+          previousStock: item.stock,
+          newStock: updated.stock,
+          batchNumber: updated.batchNumber,
+          expiryDate: updated.expiryDate,
+          mrp: updated.mrp,
+          costPrice: updated.costPrice,
+          note: reasonNote.trim() || 'Manual inventory adjustment',
+        };
+        return updated;
+      });
 
+      setInventory(nextInventory);
       if (logEntry) {
         setAuditLogs((prev) => [logEntry!, ...prev]);
       }
       showToast('info', 'Inventory item updated & logged.');
     },
-    [showToast]
+    [inventory, showToast]
   );
 
   const importDataFile = useCallback(

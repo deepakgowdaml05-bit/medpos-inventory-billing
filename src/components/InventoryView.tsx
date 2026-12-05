@@ -10,7 +10,11 @@ import {
   X,
 } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
-import type { InventoryItem } from '../types/inventory';
+import {
+  PRODUCT_CATEGORIES,
+  type InventoryItem,
+  type ProductCategory,
+} from '../types/inventory';
 import { findInventoryMatch } from '../utils/barcode';
 import {
   calculateMarginPercent,
@@ -29,6 +33,7 @@ export function InventoryView() {
 
   const [searchQuery, setSearchQuery] = useState('');
   const [filter, setFilter] = useState<StockFilter>('all');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'uncategorized' | ProductCategory>('all');
   const [sortKey, setSortKey] = useState<SortKey>('stock');
   const [sortAsc, setSortAsc] = useState(false);
   const [showInwardForm, setShowInwardForm] = useState(false);
@@ -39,6 +44,8 @@ export function InventoryView() {
   const [inwardCode, setInwardCode] = useState('');
   const [inwardMatchedItem, setInwardMatchedItem] = useState<InventoryItem | undefined>(undefined);
   const [inwardName, setInwardName] = useState('');
+  const [inwardCategory, setInwardCategory] = useState<ProductCategory | ''>('');
+  const [inwardSalt, setInwardSalt] = useState('');
   const [inwardType, setInwardType] = useState('EAN-13');
   const [inwardPrefix, setInwardPrefix] = useState<string | null>(null);
   const [inwardBatch, setInwardBatch] = useState('');
@@ -51,6 +58,8 @@ export function InventoryView() {
 
   // Inline Quick Edit modal-less row editing for matched items
   const [editingItemId, setEditingItemId] = useState<number | null>(null);
+  const [editCategory, setEditCategory] = useState<ProductCategory | ''>('');
+  const [editSalt, setEditSalt] = useState('');
   const [editMrp, setEditMrp] = useState('');
   const [editCost, setEditCost] = useState('');
   const [editDisc, setEditDisc] = useState('');
@@ -66,6 +75,8 @@ export function InventoryView() {
     setInwardType(item?.type ?? parsed.codeType);
     setInwardPrefix(item?.gs1_prefix ?? parsed.gs1Prefix);
     setInwardName(item?.product_name ?? parsed.suggestedName ?? '');
+    setInwardCategory(item?.category ?? '');
+    setInwardSalt(item?.genericSalt ?? '');
     setInwardBatch(parsed.batchNumber || item?.batchNumber || '');
     setInwardExpiry(parsed.expiryDate || item?.expiryDate || '');
     setInwardMrp(item && item.mrp > 0 ? String(item.mrp) : '');
@@ -98,6 +109,8 @@ export function InventoryView() {
       type: inwardType,
       gs1_prefix: inwardPrefix,
       product_name: inwardName.trim(),
+      category: inwardCategory,
+      genericSalt: inwardSalt.trim(),
       receivedQty: qty,
       batchNumber: inwardBatch.trim(),
       expiryDate: inwardExpiry,
@@ -110,6 +123,8 @@ export function InventoryView() {
     setInwardCode('');
     setInwardMatchedItem(undefined);
     setInwardName('');
+    setInwardCategory('');
+    setInwardSalt('');
     setInwardBatch('');
     setInwardExpiry('');
     setInwardMrp('');
@@ -122,6 +137,8 @@ export function InventoryView() {
 
   const startInlineEdit = (item: InventoryItem) => {
     setEditingItemId(item.id);
+    setEditCategory(item.category);
+    setEditSalt(item.genericSalt);
     setEditMrp(String(item.mrp));
     setEditCost(String(item.costPrice));
     setEditDisc(String(item.discountPercent));
@@ -134,6 +151,8 @@ export function InventoryView() {
     adjustInventoryItem(
       item.id,
       {
+        category: editCategory,
+        genericSalt: editSalt.trim(),
         mrp: Number(editMrp) || 0,
         costPrice: Number(editCost) || 0,
         discountPercent: Math.min(100, Math.max(0, Number(editDisc) || 0)),
@@ -177,9 +196,16 @@ export function InventoryView() {
       if (filter === 'expiring_soon' && getExpiryState(item.expiryDate) !== 'expiring_soon') return false;
       if (filter === 'expired' && getExpiryState(item.expiryDate) !== 'expired') return false;
 
+      if (categoryFilter === 'uncategorized' && item.category !== '') return false;
+      if (categoryFilter !== 'all' && categoryFilter !== 'uncategorized' && item.category !== categoryFilter) {
+        return false;
+      }
+
       if (!q) return true;
       return (
         (item.product_name?.toLowerCase().includes(q) ?? false) ||
+        item.genericSalt.toLowerCase().includes(q) ||
+        item.category.toLowerCase().includes(q) ||
         item.code.toLowerCase().includes(q) ||
         item.normalizedCode.includes(q) ||
         item.batchNumber.toLowerCase().includes(q)
@@ -201,7 +227,7 @@ export function InventoryView() {
     });
 
     return rows;
-  }, [filter, inventory, searchQuery, sortAsc, sortKey]);
+  }, [categoryFilter, filter, inventory, searchQuery, sortAsc, sortKey]);
 
   const toggleSort = (key: SortKey) => {
     if (sortKey === key) setSortAsc(!sortAsc);
@@ -320,6 +346,40 @@ export function InventoryView() {
               </div>
             </div>
 
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="inward-category" className="block text-xs font-semibold uppercase text-slate-600">
+                  Category / Form
+                </label>
+                <select
+                  id="inward-category"
+                  value={inwardCategory}
+                  onChange={(e) => setInwardCategory(e.target.value as ProductCategory | '')}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm"
+                >
+                  <option value="">Select Category...</option>
+                  {PRODUCT_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label htmlFor="inward-salt" className="block text-xs font-semibold uppercase text-slate-600">
+                  Generic / Salt
+                </label>
+                <input
+                  id="inward-salt"
+                  type="text"
+                  value={inwardSalt}
+                  onChange={(e) => setInwardSalt(e.target.value)}
+                  placeholder="e.g. Paracetamol 650mg"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-2.5 py-2 text-sm"
+                />
+              </div>
+            </div>
+
             <div className="grid grid-cols-2 gap-3 sm:grid-cols-6">
               <div>
                 <label htmlFor="inward-batch" className="block text-xs font-semibold uppercase text-slate-600">
@@ -434,14 +494,52 @@ export function InventoryView() {
             />
             <input
               type="search"
-              aria-label="Search inventory by medicine name, barcode, or batch"
+              aria-label="Search inventory by medicine name, salt, category, barcode, or batch"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search medicine name, barcode, normalized GTIN, or batch..."
+              placeholder="Search medicine, generic salt, category, barcode, or batch..."
               className="w-full rounded-xl border border-slate-300 bg-slate-50 py-2 pl-9 pr-3 text-sm focus:border-teal-600 focus:bg-white"
             />
           </div>
 
+          <div className="flex flex-wrap items-center gap-2">
+            <div>
+              <label htmlFor="filter-category" className="sr-only">
+                Filter by category
+              </label>
+              <select
+                id="filter-category"
+                value={categoryFilter}
+                onChange={(e) => setCategoryFilter(e.target.value as 'all' | 'uncategorized' | ProductCategory)}
+                className="rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 focus:border-teal-600 focus:bg-white"
+              >
+                <option value="all">All Categories</option>
+                {PRODUCT_CATEGORIES.map((cat) => (
+                  <option key={cat} value={cat}>
+                    {cat}
+                  </option>
+                ))}
+                <option value="uncategorized">Uncategorized</option>
+              </select>
+            </div>
+
+            {(searchQuery || filter !== 'all' || categoryFilter !== 'all') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setFilter('all');
+                  setCategoryFilter('all');
+                }}
+                className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-bold text-rose-800 hover:bg-rose-100"
+              >
+                Clear Filters
+              </button>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
           <div className="flex flex-wrap items-center gap-1.5">
             {(
               [
@@ -469,6 +567,9 @@ export function InventoryView() {
               </button>
             ))}
           </div>
+          <span className="text-xs font-medium text-slate-500">
+            Showing <strong className="text-slate-800">{filteredRows.length}</strong> of {inventory.length} items
+          </span>
         </div>
       </div>
 
@@ -573,10 +674,47 @@ export function InventoryView() {
                             <span>Inline Register</span>
                           </button>
                         </div>
+                      ) : isEditing ? (
+                        <div className="space-y-1.5">
+                          <div className="font-bold text-slate-900">{item.product_name}</div>
+                          <div className="flex flex-wrap gap-1.5">
+                            <select
+                              aria-label="Edit category"
+                              value={editCategory}
+                              onChange={(e) => setEditCategory(e.target.value as ProductCategory | '')}
+                              className="rounded border border-slate-300 bg-white px-2 py-1 text-xs"
+                            >
+                              <option value="">Uncategorized</option>
+                              {PRODUCT_CATEGORIES.map((cat) => (
+                                <option key={cat} value={cat}>
+                                  {cat}
+                                </option>
+                              ))}
+                            </select>
+                            <input
+                              type="text"
+                              aria-label="Edit generic salt"
+                              value={editSalt}
+                              onChange={(e) => setEditSalt(e.target.value)}
+                              placeholder="Generic / Salt"
+                              className="w-40 rounded border border-slate-300 px-2 py-1 text-xs"
+                            />
+                          </div>
+                        </div>
                       ) : (
                         <div>
-                          <div className="font-bold text-slate-900">{item.product_name}</div>
-                          <div className="text-xs text-slate-500">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-bold text-slate-900">{item.product_name}</span>
+                            {item.category && (
+                              <span className="rounded-md bg-teal-50 px-1.5 py-0.5 text-[11px] font-semibold text-teal-800 ring-1 ring-teal-200/70">
+                                {item.category}
+                              </span>
+                            )}
+                          </div>
+                          {item.genericSalt && (
+                            <div className="mt-0.5 text-xs font-medium text-slate-600">{item.genericSalt}</div>
+                          )}
+                          <div className="text-xs text-slate-400">
                             Row #{item.source_row ?? item.id} · Updated {formatDateShort(item.updatedAt)}
                           </div>
                         </div>

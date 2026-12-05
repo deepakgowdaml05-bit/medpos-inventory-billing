@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildInventoryFromDataset } from '../data/seedDefaults';
-import type { DatasetRecord, SaleTransaction } from '../types/inventory';
+import { PRODUCT_CATEGORIES, type DatasetRecord, type SaleTransaction } from '../types/inventory';
 import { exportBillingToCsv, exportInventoryToCsv, parseImportedFile } from './storage';
 
 describe('JSON/CSV import and export', () => {
@@ -52,6 +52,14 @@ describe('JSON/CSV import and export', () => {
     expect(reimported.kind).toBe('csv_inventory');
     expect(reimported.inventory?.[0].product_name).toBe('volini-55g');
     expect(reimported.inventory?.[0].stock).toBe(24);
+    expect(reimported.inventory?.[0].category).toBe('Ointment / Cream');
+    expect(reimported.inventory?.[0].genericSalt).toBe('Diclofenac Diethylamine');
+  });
+
+  it('includes Powder and Liquid categories without Surgical', () => {
+    expect(PRODUCT_CATEGORIES).toContain('Powder');
+    expect(PRODUCT_CATEGORIES).toContain('Liquid');
+    expect(PRODUCT_CATEGORIES as readonly string[]).not.toContain('Surgical');
   });
 
   it('exports total billing CSV with date, customer name, item bought, and bill totals', () => {

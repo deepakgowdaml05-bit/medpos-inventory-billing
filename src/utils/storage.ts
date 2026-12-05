@@ -1,4 +1,11 @@
-import type { AuditLogEntry, DatasetRecord, InventoryItem, SaleTransaction } from '../types/inventory';
+import type {
+  AuditLogEntry,
+  DatasetRecord,
+  InventoryItem,
+  ProductCategory,
+  SaleTransaction,
+} from '../types/inventory';
+import { PRODUCT_CATEGORIES } from '../types/inventory';
 import { normalizeGtin } from './barcode';
 
 export interface PersistedShopState {
@@ -110,6 +117,8 @@ export function exportInventoryToCsv(inventory: InventoryItem[]): string {
     'gs1_prefix',
     'product_name',
     'status',
+    'category',
+    'genericSalt',
     'batchNumber',
     'expiryDate',
     'mrp',
@@ -262,6 +271,10 @@ export function parseImportedFile(filename: string, text: string): ParsedImportP
       const productName = get('product_name') || null;
       const statusRaw = get('status');
       const status = statusRaw === 'matched' || productName ? 'matched' : 'unmatched';
+      const rawCat = get('category');
+      const category = (PRODUCT_CATEGORIES as readonly string[]).includes(rawCat)
+        ? (rawCat as ProductCategory)
+        : '';
 
       items.push({
         id: Number(get('id')) || i,
@@ -272,6 +285,8 @@ export function parseImportedFile(filename: string, text: string): ParsedImportP
         product_name: productName,
         status,
         normalizedCode: normalizeGtin(code),
+        category,
+        genericSalt: get('genericSalt'),
         batchNumber: get('batchNumber'),
         expiryDate: get('expiryDate'),
         mrp: Number(get('mrp')) || 0,

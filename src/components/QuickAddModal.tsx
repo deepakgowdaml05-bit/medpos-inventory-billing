@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import { AlertCircle, Barcode, Check, X } from 'lucide-react';
 import { useShop } from '../context/ShopContext';
+import {
+  PRODUCT_CATEGORIES,
+  type ProductCategory,
+} from '../types/inventory';
 import { calculateMarginPercent, calculateNetPrice } from '../utils/format';
 
 export function QuickAddModal() {
@@ -10,6 +14,8 @@ export function QuickAddModal() {
   const stockInputRef = useRef<HTMLInputElement>(null);
 
   const [productName, setProductName] = useState('');
+  const [category, setCategory] = useState<ProductCategory | ''>('');
+  const [genericSalt, setGenericSalt] = useState('');
   const [batchNumber, setBatchNumber] = useState('');
   const [expiryDate, setExpiryDate] = useState('');
   const [mrp, setMrp] = useState('');
@@ -26,6 +32,8 @@ export function QuickAddModal() {
     if (pendingQuickAdd) {
       const { parsed, existingItem } = pendingQuickAdd;
       setProductName(existingItem?.product_name ?? parsed.suggestedName ?? '');
+      setCategory(existingItem?.category ?? '');
+      setGenericSalt(existingItem?.genericSalt ?? '');
       setBatchNumber(parsed.batchNumber || existingItem?.batchNumber || 'B-001');
       setExpiryDate(parsed.expiryDate || existingItem?.expiryDate || '');
       setMrp(existingItem && existingItem.mrp > 0 ? String(existingItem.mrp) : '');
@@ -94,6 +102,8 @@ export function QuickAddModal() {
       type: existingItem?.type ?? parsed.codeType,
       gs1_prefix: existingItem?.gs1_prefix ?? parsed.gs1Prefix,
       product_name: productName.trim(),
+      category,
+      genericSalt: genericSalt.trim(),
       batchNumber: batchNumber.trim(),
       expiryDate,
       mrp: parsedMrp,
@@ -183,6 +193,41 @@ export function QuickAddModal() {
                 placeholder="e.g. Dolo 650mg Tablet Strip (15s)"
                 className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-900 focus:border-teal-600"
               />
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div>
+                <label htmlFor="qa-category" className="block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                  Category / Form
+                </label>
+                <select
+                  id="qa-category"
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value as ProductCategory | '')}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-900"
+                >
+                  <option value="">Select Category...</option>
+                  {PRODUCT_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="qa-salt" className="block text-xs font-semibold uppercase tracking-wide text-slate-600">
+                  Generic / Salt Composition
+                </label>
+                <input
+                  id="qa-salt"
+                  type="text"
+                  value={genericSalt}
+                  onChange={(e) => setGenericSalt(e.target.value)}
+                  placeholder="e.g. Paracetamol 650mg"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
